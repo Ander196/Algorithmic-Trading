@@ -481,6 +481,20 @@ def build_backfill_summary(
     """Summarize missing coverage and the theoretical free-plan request schedule."""
     requests = int(plan["eodhd_free_request_estimate"].fillna(0).sum())
     statuses = plan["status"].value_counts().to_dict()
+
+    def _numeric(column: str) -> pd.Series:
+        values = plan[column] if column in plan.columns else pd.Series(0, index=plan.index)
+        return pd.to_numeric(values, errors="coerce").fillna(0)
+
+    def _boolean(column: str) -> pd.Series:
+        values = plan[column] if column in plan.columns else pd.Series(False, index=plan.index)
+        return values.fillna(False).astype(bool)
+
+    total_stored = _numeric("total_stored_dates")
+    stored_inside = _numeric("stored_dates_inside_membership")
+    stored_outside = _numeric("stored_dates_outside_membership")
+    stored_inside_not_spy = _numeric("stored_dates_inside_membership_not_on_spy_calendar")
+    identity_review = _boolean("history_identity_review")
     metrics: dict[str, Any] = {
         "as_of_date": as_of_date.isoformat(),
         "free_window_start_inclusive": free_window_start.isoformat(),
@@ -513,15 +527,15 @@ def build_backfill_summary(
         "status_paid_history_required": int(statuses.get("paid_history_required", 0)),
         "inventory_start_date": SP500_HISTORY_START.isoformat(),
         "inventory_end_date_inclusive": as_of_date.isoformat(),
-        "tickers_with_any_existing_history": int(plan["total_stored_dates"].fillna(0).gt(0).sum()),
-        "tickers_with_history_inside_membership": int(plan["stored_dates_inside_membership"].fillna(0).gt(0).sum()),
-        "tickers_with_history_outside_membership": int(plan["stored_dates_outside_membership"].fillna(0).gt(0).sum()),
-        "tickers_with_no_existing_history_in_scope": int(plan["total_stored_dates"].fillna(0).eq(0).sum()),
-        "total_existing_price_dates": int(plan["total_stored_dates"].fillna(0).sum()),
-        "existing_dates_inside_membership": int(plan["stored_dates_inside_membership"].fillna(0).sum()),
-        "existing_dates_outside_membership": int(plan["stored_dates_outside_membership"].fillna(0).sum()),
-        "existing_dates_inside_membership_not_on_spy_calendar": int(plan["stored_dates_inside_membership_not_on_spy_calendar"].fillna(0).sum()),
-        "tickers_flagged_for_history_identity_review": int(plan["history_identity_review"].fillna(False).astype(bool).sum()),
+        "tickers_with_any_existing_history": int(total_stored.gt(0).sum()),
+        "tickers_with_history_inside_membership": int(stored_inside.gt(0).sum()),
+        "tickers_with_history_outside_membership": int(stored_outside.gt(0).sum()),
+        "tickers_with_no_existing_history_in_scope": int(total_stored.eq(0).sum()),
+        "total_existing_price_dates": int(total_stored.sum()),
+        "existing_dates_inside_membership": int(stored_inside.sum()),
+        "existing_dates_outside_membership": int(stored_outside.sum()),
+        "existing_dates_inside_membership_not_on_spy_calendar": int(stored_inside_not_spy.sum()),
+        "tickers_flagged_for_history_identity_review": int(identity_review.sum()),
         "calendar_proxy_note": (
             "Missing candidates are exact absent (ticker, price_date) keys on stored SPY sessions "
             "inside the curated membership/last-trade windows. Existing rows outside membership "
