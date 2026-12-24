@@ -46,7 +46,7 @@ PLAN_COLUMNS = (
     "last_stored_date_inside_membership",
     "first_stored_date_outside_membership",
     "last_stored_date_outside_membership",
-    "history_identity_review",
+    "has_stored_dates_outside_membership",
     "missing_sessions",
     "missing_free_window_sessions",
     "missing_pre_free_window_sessions",
@@ -89,7 +89,7 @@ INVENTORY_COLUMNS = (
     "first_stored_date_outside_membership",
     "last_stored_date_outside_membership",
     "stored_dates_inside_membership_not_on_spy_calendar",
-    "history_identity_review",
+    "has_stored_dates_outside_membership",
 )
 
 
@@ -262,7 +262,7 @@ def _build_history_inventory(
         "last_stored_date_inside_membership": _last(inside),
         "first_stored_date_outside_membership": _first(outside),
         "last_stored_date_outside_membership": _last(outside),
-        "history_identity_review": bool(outside),
+        "has_stored_dates_outside_membership": bool(outside),
     }
 
 
@@ -494,7 +494,7 @@ def build_backfill_summary(
     stored_inside = _numeric("stored_dates_inside_membership")
     stored_outside = _numeric("stored_dates_outside_membership")
     stored_inside_not_spy = _numeric("stored_dates_inside_membership_not_on_spy_calendar")
-    identity_review = _boolean("history_identity_review")
+    identity_review = _boolean("has_stored_dates_outside_membership")
     metrics: dict[str, Any] = {
         "as_of_date": as_of_date.isoformat(),
         "free_window_start_inclusive": free_window_start.isoformat(),
@@ -535,7 +535,7 @@ def build_backfill_summary(
         "existing_dates_inside_membership": int(stored_inside.sum()),
         "existing_dates_outside_membership": int(stored_outside.sum()),
         "existing_dates_inside_membership_not_on_spy_calendar": int(stored_inside_not_spy.sum()),
-        "tickers_flagged_for_history_identity_review": int(identity_review.sum()),
+        "tickers_flagged_for_has_stored_dates_outside_membership": int(identity_review.sum()),
         "calendar_proxy_note": (
             "Missing candidates are exact absent (ticker, price_date) keys on stored SPY sessions "
             "inside the curated membership/last-trade windows. Existing rows outside membership "
