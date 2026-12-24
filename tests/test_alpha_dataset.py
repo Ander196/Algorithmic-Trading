@@ -66,7 +66,14 @@ def test_missing_ticker_session_does_not_compress_alpha_horizons() -> None:
     missing_date = stock.index[270]
     stock = stock.drop(index=missing_date)
 
-    config = AlphaDatasetConfig(min_history=252, horizon_days=5)
+    # Restrict required features so the test isolates session alignment;
+    # the production 252-session high/low features intentionally need a full
+    # uninterrupted rolling window after a missing bar.
+    config = AlphaDatasetConfig(
+        min_history=20,
+        horizon_days=5,
+        feature_columns=("return_5",),
+    )
     dataset = AlphaDatasetBuilder(config).build({"AAA": stock}, market)
     ticker_rows = dataset.xs("AAA", level="ticker")
 
