@@ -101,6 +101,17 @@ class AlphaDatasetBuilder:
         stock: pd.DataFrame,
         market_returns: pd.DataFrame,
     ) -> pd.DataFrame:
+        # Use the benchmark's trading-session index as the common calendar.
+        # Without this reindex, shift()/pct_change() count available ticker rows,
+        # so a missing bar silently turns a five-session horizon into six or
+        # more actual market sessions. Missing ticker bars remain NaN and are
+        # excluded by the feature/label completeness filter below.
+        calendar = market_returns.index[
+            (market_returns.index >= stock.index.min())
+            & (market_returns.index <= stock.index.max())
+        ]
+        stock = stock.reindex(calendar)
+
         price = stock[self.config.price_column]
         high = stock["high"]
         low = stock["low"]
@@ -110,10 +121,10 @@ class AlphaDatasetBuilder:
         frame["ticker"] = ticker
 
         # Features use only current/past observations.
-        frame["return_5"] = price.pct_change(5)
-        frame["return_10"] = price.pct_change(10)
-        frame["return_20"] = price.pct_change(20)
-        frame["return_60"] = price.pct_change(60)
+        frame["return_5"] = price.pct_change(5, fill_method=None)
+        frame["return_10"] = price.pct_change(10, fill_method=None)
+        frame["return_20"] = price.pct_change(20, fill_method=None)
+        frame["return_60"] = price.pct_change(60, fill_method=None)
 
         market = market_returns.reindex(stock.index)
         frame["relative_return_20"] = (
@@ -129,7 +140,7 @@ class AlphaDatasetBuilder:
         frame["price_sma50"] = price / sma50 - 1.0
         frame["sma20_sma50"] = sma20 / sma50 - 1.0
 
-        daily_return = price.pct_change()
+        daily_return = price.pct_change(fill_method=None)
         frame["realized_vol_10"] = (
             daily_return.rolling(10, min_periods=10).std() * np.sqrt(252)
         )
@@ -181,8 +192,8 @@ class AlphaDatasetBuilder:
         return pd.DataFrame(
             {
                 "market_price": price,
-                "market_return_20": price.pct_change(20),
-                "market_return_60": price.pct_change(60),
+                "market_return_20": price.pct_change(20, fill_method=None),
+                "market_return_60": price.pct_change(60, fill_method=None),
             },
             index=market.index,
         )

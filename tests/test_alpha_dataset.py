@@ -59,6 +59,41 @@ def test_features_do_not_change_when_future_bars_are_appended() -> None:
     )
 
 
+
+def test_missing_ticker_session_does_not_compress_alpha_horizons() -> None:
+    stock = _bars(11, periods=340)
+    market = _bars(12, periods=340)
+    missing_date = stock.index[270]
+    stock = stock.drop(index=missing_date)
+
+    # Restrict required features so the test isolates session alignment;
+    # the production 252-session high/low features intentionally need a full
+    # uninterrupted rolling window after a missing bar.
+    config = AlphaDatasetConfig(
+        min_history=20,
+        horizon_days=5,
+        feature_columns=("return_5",),
+    )
+    dataset = AlphaDatasetBuilder(config).build({"AAA": stock}, market)
+    ticker_rows = dataset.xs("AAA", level="ticker")
+
+    # The first available session after the missing bar must use the close
+    # from exactly five market sessions earlier, not the fifth available
+    # ticker observation (which would be six sessions earlier).
+    first_after_gap = market.index[271]
+    expected_after_gap = (
+        stock.loc[first_after_gap, "close"] / stock.loc[market.index[266], "close"] - 1
+    )
+    assert ticker_rows.loc[first_after_gap, "return_5"] == pytest.approx(
+        expected_after_gap
+    )
+
+    # Once rolling windows have recovered, the same calendar-based rule holds.
+    valid_date = market.index[292]
+    expected = stock.loc[valid_date, "close"] / stock.loc[market.index[287], "close"] - 1
+    assert ticker_rows.loc[valid_date, "return_5"] == pytest.approx(expected)
+
+
 def test_invalid_inputs_are_rejected() -> None:
     bad = _bars(1).drop(columns=["volume"])
     with pytest.raises(ValueError, match="missing required columns"):
