@@ -163,8 +163,8 @@ def _build_missing_ranges(
         position = calendar_position[row["price_date"]]
         same_window = (
             current is not None
-            and current["membership_start_date"] == row["membership_start_date"]
-            and current["membership_end_date_exclusive"] == row["membership_end_date_exclusive"]
+            and current["membership_start_date"] == row["membership_start_date"].isoformat()
+            and current["membership_end_date_exclusive"] == row["membership_end_date_exclusive"].isoformat()
             and current["eodhd_free_window"] == row["eodhd_free_window"]
         )
         adjacent = previous_position is not None and position == previous_position + 1
