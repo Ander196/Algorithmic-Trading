@@ -116,14 +116,19 @@ def fetchPriceData(
     startDate: datetime | None,
     endDate: datetime,
     retries: int = 2,
+    *,
+    diagnostic: bool = False,
 ) -> pd.DataFrame | None:
     """Fetch OHLCV data from yfinance.
 
     History is bounded to HISTORICAL_START_DATE or the later requested start date.
+    When diagnostic=True, report provider symbol, requested dates, empty responses,
+    and exceptions. Default behavior and existing callers remain unchanged.
     """
+    provider_symbol = get_yfinance_symbol(ticker)
     for attempt in range(retries):
         try:
-            stock = yf.Ticker(get_yfinance_symbol(ticker))
+            stock = yf.Ticker(provider_symbol)
 
             effectiveStart = startDate or HISTORICAL_START_DATE
             if effectiveStart < HISTORICAL_START_DATE:
@@ -131,6 +136,13 @@ def fetchPriceData(
             df = stock.history(start=effectiveStart, end=endDate)
 
             if df.empty:
+                if diagnostic:
+                    print(
+                        f"  {ticker}: empty provider response "
+                        f"(symbol={provider_symbol}, "
+                        f"start={effectiveStart.date()}, end={endDate.date()}, "
+                        f"attempt={attempt + 1}/{retries})"
+                    )
                 return None
 
             if isinstance(df.columns, pd.MultiIndex):
@@ -188,7 +200,15 @@ def fetchPriceData(
                 return None
             return df
 
-        except Exception:
+        except Exception as exc:
+            if diagnostic:
+                print(
+                    f"  {ticker}: provider exception "
+                    f"(symbol={provider_symbol}, "
+                    f"start={(startDate or HISTORICAL_START_DATE).date()}, "
+                    f"end={endDate.date()}, attempt={attempt + 1}/{retries}): "
+                    f"{type(exc).__name__}: {exc}"
+                )
             if attempt < retries - 1:
                 time.sleep(1 * (attempt + 1))
             continue
