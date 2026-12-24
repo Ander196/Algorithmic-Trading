@@ -70,15 +70,18 @@ def test_missing_ticker_session_does_not_compress_alpha_horizons() -> None:
     dataset = AlphaDatasetBuilder(config).build({"AAA": stock}, market)
     ticker_rows = dataset.xs("AAA", level="ticker")
 
-    # Five market sessions after the missing bar, the five-session feature
-    # endpoint is the missing date. The row must not use an older available
-    # observation as a substitute.
-    compressed_horizon_date = market.index[275]
-    assert compressed_horizon_date not in ticker_rows.index
+    # The first available session after the missing bar must use the close
+    # from exactly five market sessions earlier, not the fifth available
+    # ticker observation (which would be six sessions earlier).
+    first_after_gap = market.index[271]
+    expected_after_gap = (
+        stock.loc[first_after_gap, "close"] / stock.loc[market.index[266], "close"] - 1
+    )
+    assert ticker_rows.loc[first_after_gap, "return_5"] == pytest.approx(
+        expected_after_gap
+    )
 
-    # Once the missing date is outside the five-session lookback and the
-    # rolling features have recovered, the feature uses exactly five market
-    # sessions rather than five available ticker observations.
+    # Once rolling windows have recovered, the same calendar-based rule holds.
     valid_date = market.index[292]
     expected = stock.loc[valid_date, "close"] / stock.loc[market.index[287], "close"] - 1
     assert ticker_rows.loc[valid_date, "return_5"] == pytest.approx(expected)
