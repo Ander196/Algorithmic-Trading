@@ -36,6 +36,17 @@ PLAN_COLUMNS = (
     "required_end_date",
     "expected_sessions",
     "stored_sessions",
+    "total_stored_dates",
+    "stored_dates_inside_membership",
+    "stored_dates_outside_membership",
+    "stored_dates_inside_membership_not_on_spy_calendar",
+    "first_stored_date",
+    "last_stored_date",
+    "first_stored_date_inside_membership",
+    "last_stored_date_inside_membership",
+    "first_stored_date_outside_membership",
+    "last_stored_date_outside_membership",
+    "history_identity_review",
     "missing_sessions",
     "missing_free_window_sessions",
     "missing_pre_free_window_sessions",
@@ -66,6 +77,20 @@ SESSION_COLUMNS = (
     "membership_end_date_exclusive",
 )
 SUMMARY_COLUMNS = ("metric", "value")
+INVENTORY_COLUMNS = (
+    "ticker",
+    "total_stored_dates",
+    "first_stored_date",
+    "last_stored_date",
+    "stored_dates_inside_membership",
+    "first_stored_date_inside_membership",
+    "last_stored_date_inside_membership",
+    "stored_dates_outside_membership",
+    "first_stored_date_outside_membership",
+    "last_stored_date_outside_membership",
+    "stored_dates_inside_membership_not_on_spy_calendar",
+    "history_identity_review",
+)
 
 
 def subtract_calendar_years(value: date, years: int = 1) -> date:
@@ -191,11 +216,62 @@ def _build_missing_ranges(
     return ranges
 
 
+def _build_history_inventory(
+    membership_periods: tuple[Any, ...],
+    stored_dates: set[date],
+    calendar_dates: set[date],
+    *,
+    as_of_date: date,
+) -> dict[str, Any]:
+    """Describe all in-scope stored dates, including dates outside membership."""
+    as_of_exclusive = as_of_date + timedelta(days=1)
+    effective_ranges: list[tuple[date, date]] = []
+    for period in membership_periods:
+        start = period.start_date
+        raw_end = period.end_date_exclusive or as_of_exclusive
+        end = min(raw_end, as_of_exclusive)
+        if start < end:
+            effective_ranges.append((start, end))
+
+    in_scope = sorted({
+        day for day in stored_dates
+        if SP500_HISTORY_START <= day <= as_of_date
+    })
+    inside = [
+        day for day in in_scope
+        if any(start <= day < end for start, end in effective_ranges)
+    ]
+    inside_set = set(inside)
+    outside = [day for day in in_scope if day not in inside_set]
+    inside_not_spy = [day for day in inside if day not in calendar_dates]
+
+    def _first(values: list[date]) -> str | None:
+        return values[0].isoformat() if values else None
+
+    def _last(values: list[date]) -> str | None:
+        return values[-1].isoformat() if values else None
+
+    return {
+        "total_stored_dates": len(in_scope),
+        "stored_dates_inside_membership": len(inside),
+        "stored_dates_outside_membership": len(outside),
+        "stored_dates_inside_membership_not_on_spy_calendar": len(inside_not_spy),
+        "first_stored_date": _first(in_scope),
+        "last_stored_date": _last(in_scope),
+        "first_stored_date_inside_membership": _first(inside),
+        "last_stored_date_inside_membership": _last(inside),
+        "first_stored_date_outside_membership": _first(outside),
+        "last_stored_date_outside_membership": _last(outside),
+        "history_identity_review": bool(outside),
+    }
+
+
 def _empty_plan_row(
     ticker: str,
     status: str,
     membership_period_count: int = 0,
     details: str = "",
+    history_inventory: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     row = {column: None for column in PLAN_COLUMNS}
     row.update(
@@ -213,6 +289,7 @@ def _empty_plan_row(
             "details": details,
         }
     )
+    row.update(history_inventory or {})
     return row
 
 
@@ -230,6 +307,14 @@ def build_ticker_plan(
     """Build one ticker's plan, compressed missing ranges and optional date rows."""
     normalized = str(ticker).strip().upper()
     membership_periods = tuple(periods)
+    calendar = sorted(set(calendar_dates))
+    calendar_set = set(calendar)
+    history_inventory = _build_history_inventory(
+        membership_periods,
+        stored_dates,
+        calendar_set,
+        as_of_date=as_of_date,
+    )
 
     if normalized in ALPHA_DATA_QUALITY_EXCLUDED_TICKERS:
         return (
@@ -238,6 +323,7 @@ def build_ticker_plan(
                 "excluded_alpha_data_quality",
                 len(membership_periods),
                 "Ticker is in the Alpha-only data-quality quarantine; no backfill is planned.",
+                history_inventory=history_inventory,
             ),
             [],
             [],
@@ -248,12 +334,12 @@ def build_ticker_plan(
                 normalized,
                 "not_in_sp500_membership",
                 details="No point-in-time S&P 500 membership interval was found.",
+                history_inventory=history_inventory,
             ),
             [],
             [],
         )
 
-    calendar = sorted(set(calendar_dates))
     calendar_position = {day: index for index, day in enumerate(calendar)}
     effective_as_of_exclusive = as_of_date + timedelta(days=1)
     expected_records: list[dict[str, Any]] = []
@@ -295,6 +381,7 @@ def build_ticker_plan(
                 "no_reference_calendar_sessions",
                 len(membership_periods),
                 "No SPY reference sessions overlap the configured membership windows.",
+                history_inventory=history_inventory,
             ),
             [],
             [],
@@ -358,6 +445,7 @@ def build_ticker_plan(
         "required_end_date": max(expected_dates).isoformat(),
         "expected_sessions": len(expected_records),
         "stored_sessions": len(expected_records) - len(missing_records),
+        **history_inventory,
         "missing_sessions": len(missing_records),
         "missing_free_window_sessions": len(free_missing),
         "missing_pre_free_window_sessions": len(older_missing),
@@ -423,9 +511,25 @@ def build_backfill_summary(
         "status_free_plan_candidate": int(statuses.get("free_plan_candidate", 0)),
         "status_mixed_free_and_paid": int(statuses.get("mixed_free_and_paid_history", 0)),
         "status_paid_history_required": int(statuses.get("paid_history_required", 0)),
+        "inventory_start_date": SP500_HISTORY_START.isoformat(),
+        "inventory_end_date_inclusive": as_of_date.isoformat(),
+        "tickers_with_any_existing_history": int(plan["total_stored_dates"].fillna(0).gt(0).sum()),
+        "tickers_with_history_inside_membership": int(plan["stored_dates_inside_membership"].fillna(0).gt(0).sum()),
+        "tickers_with_history_outside_membership": int(plan["stored_dates_outside_membership"].fillna(0).gt(0).sum()),
+        "tickers_with_no_existing_history_in_scope": int(plan["total_stored_dates"].fillna(0).eq(0).sum()),
+        "total_existing_price_dates": int(plan["total_stored_dates"].fillna(0).sum()),
+        "existing_dates_inside_membership": int(plan["stored_dates_inside_membership"].fillna(0).sum()),
+        "existing_dates_outside_membership": int(plan["stored_dates_outside_membership"].fillna(0).sum()),
+        "existing_dates_inside_membership_not_on_spy_calendar": int(plan["stored_dates_inside_membership_not_on_spy_calendar"].fillna(0).sum()),
+        "tickers_flagged_for_history_identity_review": int(plan["history_identity_review"].fillna(False).astype(bool).sum()),
         "calendar_proxy_note": (
-            "Expected sessions use dates present in Supabase SPY history; issuer-specific halts "
-            "or last-trade dates are only excluded when covered by curated membership metadata."
+            "Missing candidates are exact absent (ticker, price_date) keys on stored SPY sessions "
+            "inside the curated membership/last-trade windows. Existing rows outside membership "
+            "are inventoried separately and never count as replacements for an in-window key."
+        ),
+        "preservation_note": (
+            "Read-only audit: existing stock_prices rows are not updated or deleted. "
+            "A future repair must re-check each exact key and insert only when absent."
         ),
     }
     if spy_dates:
@@ -468,34 +572,24 @@ def audit_backfill_plan(
         ticker: tuple(get_sp500_price_periods(ticker))
         for ticker in tickers
     }
-    eligible = [
-        ticker for ticker in tickers
-        if ticker not in ALPHA_DATA_QUALITY_EXCLUDED_TICKERS
-        and periods_by_ticker[ticker]
-    ]
-    query_tickers = sorted(set(eligible) | {SP500_BENCHMARK_TICKER})
-    earliest_required = min(
-        (
-            period.start_date
-            for ticker in eligible
-            for period in periods_by_ticker[ticker]
-        ),
-        default=SP500_HISTORY_START,
-    )
+    # Inventory every input symbol, including quarantined/no-membership symbols,
+    # so pre-membership or post-membership rows remain visible in the report.
+    query_tickers = sorted(set(tickers) | {SP500_BENCHMARK_TICKER})
+    inventory_start = SP500_HISTORY_START
     end_exclusive = run_date + timedelta(days=1)
 
     supabase_client = client if client is not None else get_supabase_client()
     price_dates = _fetch_price_dates(
         supabase_client,
         query_tickers,
-        earliest_required,
+        inventory_start,
         end_exclusive,
         ticker_batch_size=ticker_batch_size,
         page_size=page_size,
     )
     spy_dates = sorted(
         day for day in price_dates.get(SP500_BENCHMARK_TICKER, set())
-        if earliest_required <= day <= run_date
+        if inventory_start <= day <= run_date
     )
     if not spy_dates:
         raise RuntimeError(
@@ -526,7 +620,10 @@ def audit_backfill_plan(
             session_rows.extend(missing_sessions)
         print(
             f"[{position}/{len(tickers)}] {ticker}: "
-            f"expected={row['expected_sessions']} stored={row['stored_sessions']} "
+            f"expected={row['expected_sessions']} stored_on_expected_sessions={row['stored_sessions']} "
+            f"stored_total={row['total_stored_dates']} "
+            f"stored_inside_membership={row['stored_dates_inside_membership']} "
+            f"stored_outside_membership={row['stored_dates_outside_membership']} "
             f"missing={row['missing_sessions']} status={row['status']}"
         )
 
@@ -541,6 +638,9 @@ def audit_backfill_plan(
         spy_dates=spy_dates,
     )
     plan_frame.to_csv(output_dir / "alpha_eodhd_backfill_plan.csv", index=False)
+    plan_frame.loc[:, INVENTORY_COLUMNS].to_csv(
+        output_dir / "alpha_eodhd_existing_history_inventory.csv", index=False
+    )
     ranges_frame.to_csv(output_dir / "alpha_eodhd_missing_ranges.csv", index=False)
     summary_frame.to_csv(output_dir / "alpha_eodhd_backfill_summary.csv", index=False)
     if write_missing_sessions:
@@ -550,6 +650,9 @@ def audit_backfill_plan(
 
     counts = {
         "input_tickers": int(len(plan_frame)),
+        "tickers_with_any_existing_history": int(plan_frame["total_stored_dates"].gt(0).sum()),
+        "tickers_with_history_outside_membership": int(plan_frame["stored_dates_outside_membership"].gt(0).sum()),
+        "total_existing_price_dates": int(plan_frame["total_stored_dates"].sum()),
         "tickers_with_missing_sessions": int(plan_frame["missing_sessions"].fillna(0).gt(0).sum()),
         "missing_sessions": int(plan_frame["missing_sessions"].fillna(0).sum()),
         "missing_inside_free_window": int(plan_frame["missing_free_window_sessions"].fillna(0).sum()),
@@ -561,6 +664,7 @@ def audit_backfill_plan(
         print(f"{key}: {value}")
     print(f"Reports: {output_dir.resolve()}")
     print("No EODHD requests were made. Supabase was queried read-only and was not modified.")
+    print("Missing candidates are exact absent ticker/date keys; existing rows are preserved.")
     return counts
 
 
