@@ -494,7 +494,6 @@ def build_backfill_summary(
     stored_inside = _numeric("stored_dates_inside_membership")
     stored_outside = _numeric("stored_dates_outside_membership")
     stored_inside_not_spy = _numeric("stored_dates_inside_membership_not_on_spy_calendar")
-    identity_review = _boolean("has_stored_dates_outside_membership")
     metrics: dict[str, Any] = {
         "as_of_date": as_of_date.isoformat(),
         "free_window_start_inclusive": free_window_start.isoformat(),
@@ -535,7 +534,6 @@ def build_backfill_summary(
         "existing_dates_inside_membership": int(stored_inside.sum()),
         "existing_dates_outside_membership": int(stored_outside.sum()),
         "existing_dates_inside_membership_not_on_spy_calendar": int(stored_inside_not_spy.sum()),
-        "tickers_flagged_for_has_stored_dates_outside_membership": int(identity_review.sum()),
         "calendar_proxy_note": (
             "Missing candidates are exact absent (ticker, price_date) keys on stored SPY sessions "
             "inside the curated membership/last-trade windows. Existing rows outside membership "
