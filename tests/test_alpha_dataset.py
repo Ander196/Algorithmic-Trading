@@ -59,6 +59,31 @@ def test_features_do_not_change_when_future_bars_are_appended() -> None:
     )
 
 
+
+def test_missing_ticker_session_does_not_compress_alpha_horizons() -> None:
+    stock = _bars(11, periods=340)
+    market = _bars(12, periods=340)
+    missing_date = stock.index[270]
+    stock = stock.drop(index=missing_date)
+
+    config = AlphaDatasetConfig(min_history=252, horizon_days=5)
+    dataset = AlphaDatasetBuilder(config).build({"AAA": stock}, market)
+    ticker_rows = dataset.xs("AAA", level="ticker")
+
+    # Five market sessions after the missing bar, the five-session feature
+    # endpoint is the missing date. The row must not use an older available
+    # observation as a substitute.
+    compressed_horizon_date = market.index[275]
+    assert compressed_horizon_date not in ticker_rows.index
+
+    # Once the missing date is outside the five-session lookback and the
+    # rolling features have recovered, the feature uses exactly five market
+    # sessions rather than five available ticker observations.
+    valid_date = market.index[292]
+    expected = stock.loc[valid_date, "close"] / stock.loc[market.index[287], "close"] - 1
+    assert ticker_rows.loc[valid_date, "return_5"] == pytest.approx(expected)
+
+
 def test_invalid_inputs_are_rejected() -> None:
     bad = _bars(1).drop(columns=["volume"])
     with pytest.raises(ValueError, match="missing required columns"):
