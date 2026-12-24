@@ -82,6 +82,36 @@ The plan counts a session as stored if a row exists for the ticker/date. It
 does not validate price quality or detect invalid rows. The separate Alpha
 price-quality audit remains responsible for that work.
 
+## Existing-history inventory and preservation
+
+The job also inventories every stored date for each input ticker from
+`2000-01-01` through the audit date, including Alpha-quarantined tickers and
+tickers without a matching S&P 500 membership interval. This is intentionally
+separate from the missing-session calculation.
+
+The per-ticker plan includes:
+- `total_stored_dates`, `first_stored_date`, and `last_stored_date`;
+- stored dates inside and outside the curated membership/last-trade windows;
+- first/last dates for each group;
+- dates inside membership that do not appear in the stored SPY calendar proxy.
+
+A stored date outside membership is not automatically considered corrupt: it
+may be legitimate trading history before index entry or after index removal.
+It is reported for review and is never deleted or substituted for an expected
+in-window date. Dates inside membership but absent from the SPY calendar are
+also reported separately instead of being silently treated as expected or
+missing.
+
+The missing-session list is based on exact `(ticker, price_date)` keys that
+are absent from Supabase on SPY reference sessions inside the curated price
+membership windows. The audit is read-only. It does not update, delete, or
+insert price rows.
+
+Any future repair must re-query Supabase immediately before insertion and
+insert only keys that are still absent. Existing rows must never be updated
+with EODHD data or overwritten by Yahoo/EODHD backfill. Price-basis and
+issuer/security identity checks remain separate prerequisites.
+
 ## Free-plan request estimate
 
 The estimate is one EODHD EOD request per ticker with at least one missing
@@ -103,13 +133,15 @@ those dates even when that ticker also has some already stored observations.
 Written under `reports/alpha_eodhd_backfill_plan/`:
 
 - `alpha_eodhd_backfill_plan.csv`: one row per input ticker, expected/stored/
-  missing sessions, split by free-window eligibility, date boundaries,
-  status, and calendar warnings.
+  missing sessions, complete stored-history counts inside/outside membership,
+  date boundaries, status, and calendar warnings.
 - `alpha_eodhd_missing_ranges.csv`: compressed consecutive missing date
   ranges by ticker, membership interval, and free/older classification.
 - `alpha_eodhd_backfill_summary.csv`: overall counts, estimated API requests,
-  minimum days at the configured daily quota, SPY calendar coverage, and
-  status counts.
+  minimum days at the configured daily quota, SPY calendar coverage, status
+  counts, and totals for the existing-history inventory.
+- `alpha_eodhd_existing_history_inventory.csv`: compact per-ticker inventory
+  of all stored dates, split inside/outside membership and first/last dates.
 - `alpha_eodhd_missing_sessions.csv`: optional one-row-per-missing-session
   detail, generated with `--write-missing-sessions`.
 
