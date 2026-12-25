@@ -23,7 +23,7 @@ class PortfolioBacktestConfig:
     transaction_cost_bps: float = 5.0
     min_cross_section: int = 20
     momentum_lookback: int = 60
-    max_stale_sessions: int = 0
+    max_stale_sessions: int = 1
     annualization: int = 252
 
     def __post_init__(self) -> None:
@@ -48,6 +48,7 @@ class PortfolioBacktestReport:
     daily_returns: pd.DataFrame
     summary: pd.DataFrame
     holdings: pd.DataFrame
+    data_quality: pd.DataFrame | None = None
 
 
 _STRATEGIES = ("ridge_top_n", "momentum_top_n", "equal_weight_universe", "benchmark")
@@ -114,10 +115,9 @@ def _prepare_prices(
     prices = prices.where(np.isfinite(values) & (values > 0))
     if prices[benchmark_ticker].isna().any():
         raise ValueError("benchmark price history contains missing or non-positive values")
-    # Tolerating stale observations is opt-in because it can distort daily risk
-    # metrics and move a multi-session price move onto the wrong session.
-    if config.max_stale_sessions:
-        prices = prices.ffill(limit=config.max_stale_sessions)
+    # Keep observed prices untouched. Stale valuation is applied only to
+    # forward portfolio returns; momentum and execution eligibility must use
+    # actual observations, never filled prices.
     return prices
 
 
@@ -269,7 +269,11 @@ def run_alpha_portfolio_backtest(
     momentum = prices.pct_change(
         periods=config.momentum_lookback, fill_method=None
     )
-    forward_returns = prices.pct_change(fill_method=None).shift(-1)
+    valuation_prices = (
+        prices.ffill(limit=config.max_stale_sessions)
+        if config.max_stale_sessions else prices
+    )
+    forward_returns = valuation_prices.pct_change(fill_method=None).shift(-1)
     cost_rate = config.transaction_cost_bps / 10_000.0
 
     holdings: dict[str, dict[str, float]] = {
@@ -279,6 +283,8 @@ def run_alpha_portfolio_backtest(
     }
     daily_rows: list[dict[str, float | pd.Timestamp]] = []
     holding_rows: list[dict[str, str | float | pd.Timestamp | int]] = []
+    quality_rows: list[dict[str, str | float | pd.Timestamp | int]] = []
+    rebalance_pending = {name: False for name in holdings}
     session_dates = prices.index[first_pos : last_pos + 1]
 
     for session_number, execution_date in enumerate(session_dates):
@@ -287,6 +293,24 @@ def run_alpha_portfolio_backtest(
         day_returns = forward_returns.loc[execution_date]
         if pd.isna(day_returns.get(benchmark_ticker)):
             raise ValueError(f"benchmark has a missing next-session return after {execution_date.date()}")
+        if execution_pos + 1 < len(prices.index):
+            return_date = pd.Timestamp(prices.index[execution_pos + 1])
+            for name, weights in holdings.items():
+                for ticker, weight in weights.items():
+                    if pd.isna(prices.at[return_date, ticker]) and pd.notna(
+                        valuation_prices.at[return_date, ticker]
+                    ):
+                        quality_rows.append({
+                            "date": return_date,
+                            "signal_date": signal_date,
+                            "execution_date": pd.Timestamp(execution_date),
+                            "strategy": name,
+                            "ticker": ticker,
+                            "weight": float(weight),
+                            "issue": "missing_next_session_price",
+                            "stale_sessions": 1,
+                            "treatment": "last_close_valuation_then_catch_up",
+                        })
         rows = prediction_groups.get(signal_date, pd.DataFrame())
         is_rebalance = session_number % config.rebalance_every == 0
         turnover_by_strategy: dict[str, float] = {}
@@ -297,7 +321,31 @@ def run_alpha_portfolio_backtest(
             ("momentum_top_n", "momentum"),
             ("equal_weight_universe", None),
         ):
-            if is_rebalance or not holdings[name]:
+            rebalance_due = is_rebalance or rebalance_pending[name] or not holdings[name]
+            held_without_observed_close = [
+                ticker for ticker in holdings[name]
+                if pd.isna(prices.at[execution_date, ticker])
+            ]
+            if rebalance_due and held_without_observed_close:
+                # A position cannot be sold or resized at a price that does not
+                # exist. Keep the whole strategy unchanged and retry on the
+                # next session with fresh closes, using that session's signal.
+                rebalance_pending[name] = True
+                turnover_by_strategy[name] = 0.0
+                cost_by_strategy[name] = 0.0
+                for ticker in held_without_observed_close:
+                    quality_rows.append({
+                        "date": pd.Timestamp(execution_date),
+                        "signal_date": signal_date,
+                        "execution_date": pd.Timestamp(execution_date),
+                        "strategy": name,
+                        "ticker": ticker,
+                        "weight": float(holdings[name][ticker]),
+                        "issue": "held_position_missing_execution_price",
+                        "stale_sessions": 1,
+                        "treatment": "rebalance_deferred_until_observed_close",
+                    })
+            elif rebalance_due:
                 target = _weights_for_date(
                     pd.Timestamp(execution_date), signal_date, rows, prices, momentum,
                     top_n=config.top_n,
@@ -314,6 +362,7 @@ def run_alpha_portfolio_backtest(
                     holdings[name] = target
                 else:
                     turnover = 0.0
+                rebalance_pending[name] = False
                 turnover_by_strategy[name] = turnover
                 cost_by_strategy[name] = turnover * cost_rate
             else:
@@ -394,7 +443,18 @@ def run_alpha_portfolio_backtest(
         holding_rows,
         columns=["date", "signal_date", "strategy", "ticker", "weight", "session_number"],
     )
-    return PortfolioBacktestReport(daily, summary, holdings_frame)
+    quality_frame = pd.DataFrame(
+        quality_rows,
+        columns=[
+            "date", "signal_date", "execution_date", "strategy", "ticker",
+            "weight", "issue", "stale_sessions", "treatment",
+        ],
+    )
+    if not quality_frame.empty:
+        quality_frame = quality_frame.sort_values(
+            ["date", "strategy", "ticker"], kind="mergesort"
+        ).reset_index(drop=True)
+    return PortfolioBacktestReport(daily, summary, holdings_frame, quality_frame)
 
 
 __all__ = [
