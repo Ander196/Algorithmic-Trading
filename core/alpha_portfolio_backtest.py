@@ -37,8 +37,8 @@ class PortfolioBacktestConfig:
             raise ValueError("min_cross_section must be >= top_n")
         if self.momentum_lookback <= 0:
             raise ValueError("momentum_lookback must be > 0")
-        if self.max_stale_sessions < 0:
-            raise ValueError("max_stale_sessions must be >= 0")
+        if self.max_stale_sessions not in (0, 1):
+            raise ValueError("max_stale_sessions must be 0 or 1")
         if self.annualization <= 0:
             raise ValueError("annualization must be > 0")
 
@@ -312,6 +312,24 @@ def run_alpha_portfolio_backtest(
                             "treatment": "last_close_valuation_then_catch_up",
                         })
         rows = prediction_groups.get(signal_date, pd.DataFrame())
+        if not rows.empty:
+            unavailable = rows.loc[
+                rows["ticker"].isin(prices.columns)
+                & rows["ticker"].map(prices.loc[execution_date]).isna(),
+                "ticker",
+            ].astype(str).unique()
+            for ticker in sorted(unavailable):
+                quality_rows.append({
+                    "date": pd.Timestamp(execution_date),
+                    "signal_date": signal_date,
+                    "execution_date": pd.Timestamp(execution_date),
+                    "strategy": "candidate_universe",
+                    "ticker": ticker,
+                    "weight": 0.0,
+                    "issue": "missing_execution_price",
+                    "stale_sessions": 1,
+                    "treatment": "excluded_from_new_selection",
+                })
         is_rebalance = session_number % config.rebalance_every == 0
         turnover_by_strategy: dict[str, float] = {}
         cost_by_strategy: dict[str, float] = {}
