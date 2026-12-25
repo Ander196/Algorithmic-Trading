@@ -54,10 +54,18 @@ day's FX rate. Do not carry forward a stale local price without updating FX.
 The price file must include at least 60 trading sessions before the first OOS
 signal for the momentum calculation, as well as two sessions after the last
 OOS signal for lagged execution and its realized return. Duplicate
-(date, ticker) rows are rejected. Missing prices are not forward-filled by
-default; a held asset without a valid next-session return causes an error
-rather than a fabricated zero return. Optional stale-session filling is
-available for controlled diagnostics, but the default should be preferred.
+(date, ticker) rows are rejected. The default policy allows at most one
+consecutive missing close for a non-benchmark ticker. Momentum and execution
+eligibility always use observed prices only. A ticker with no observed close
+on its execution date is excluded from new selections for that signal
+cross-section. If a held ticker's close is missing on the next session, its
+last observed close is carried for valuation and the cumulative move is
+recognized when an actual close returns. If a rebalance is due while any
+existing holding lacks an observed execution close, that strategy's rebalance
+is deferred until the first session when all its current holdings have
+observed closes. More than one consecutive missing session for a held ticker
+is a hard error. Benchmark gaps are always fatal. Use
+`--max-stale-sessions 0` for strict mode.
 
 ## Example
 
@@ -81,7 +89,7 @@ These example numbers are illustrative only.
 
 ## Outputs
 
-The job creates three local CSV files:
+The job creates local CSV files:
 
 - `alpha_portfolio_summary.csv`: total and annualized return, annualized
   volatility, zero-risk-free-rate Sharpe ratio, maximum drawdown, average
@@ -90,6 +98,8 @@ The job creates three local CSV files:
   cost rate, turnover, and equity curve for each portfolio.
 - `alpha_portfolio_holdings.csv`: holdings and weights by execution date,
   including the signal date used.
+- `alpha_portfolio_data_quality.csv`: one-session price gaps, affected
+  strategy/ticker, portfolio weight, deferred rebalance events and treatment.
 - `alpha_portfolio_cost_sensitivity.csv`: summary metrics across the
   `--cost-sensitivity-bps` scenarios (default `5,10,25`).
 
@@ -166,13 +176,11 @@ portfolio backtest must be stopped if a selected holding would have a missing
 next-session return; do not relax that safety check merely to complete the run.
 
 
-For a one-session missing daily close, the CLI example opts into at most one
-stale benchmark-session per ticker via `--max-stale-sessions 1`. This carries
-the last known close for that single session and therefore assigns no new price
-move until the next available close. It is a bounded data-quality compromise,
-not a substitute for fixing missing source data. Do not increase the limit
-without inspecting the affected tickers and dates. A gap longer than the limit
-must still stop the backtest if a held asset has no valid next-session return.
+The CLI defaults to `--max-stale-sessions 1`; this is a bounded valuation
+policy, not a substitute for fixing missing source data. It does not fill
+momentum inputs or execution prices. The affected sessions and portfolio
+weights are recorded in `alpha_portfolio_data_quality.csv`. The limit cannot
+be increased above one; use zero to require fully observed next-session prices.
 
 
 ## Retired ticker: WBD
