@@ -248,7 +248,7 @@ def test_backtest_rejects_oos_signal_date_missing_from_price_calendar() -> None:
         )
 
 
-def test_single_session_price_gap_can_be_tolerated_when_explicitly_enabled() -> None:
+def test_single_session_gap_is_valued_and_reported() -> None:
     prices = _prices()
     prices.loc[prices.index[67], "T29"] = np.nan
 
@@ -265,3 +265,68 @@ def test_single_session_price_gap_can_be_tolerated_when_explicitly_enabled() -> 
 
     assert report.daily_returns["ridge_top_n_net_return"].notna().all()
     assert report.daily_returns["equal_weight_universe_net_return"].notna().all()
+    assert report.data_quality is not None
+    gap_rows = report.data_quality.loc[
+        (report.data_quality["ticker"] == "T29")
+        & (report.data_quality["issue"] == "missing_next_session_price")
+    ]
+    assert not gap_rows.empty
+    assert set(gap_rows["treatment"]) == {"last_close_valuation_then_catch_up"}
+
+
+def test_missing_execution_price_excludes_ticker_from_new_selection() -> None:
+    prices = _prices()
+    prices.loc[prices.index[66], "T29"] = np.nan
+    report = run_alpha_portfolio_backtest(
+        _predictions(prices), prices,
+        config=PortfolioBacktestConfig(transaction_cost_bps=0.0),
+    )
+    selected = report.holdings.loc[report.holdings["date"] == prices.index[66]]
+    assert "T29" not in set(selected["ticker"])
+
+
+def test_rebalance_is_deferred_until_held_ticker_has_observed_close() -> None:
+    prices = _prices()
+    predictions = _predictions(prices)
+    # T29 is held after the first rebalance, but has no observed close at the
+    # next scheduled rebalance. The strategy must retain it until day 72.
+    prices.loc[prices.index[71], "T29"] = np.nan
+    signal_date = prices.index[71]
+    predictions.loc[signal_date, "expected_excess_return"] = [
+        -float(i) for i in range(30)
+    ]
+
+    report = run_alpha_portfolio_backtest(
+        predictions, prices,
+        config=PortfolioBacktestConfig(
+            top_n=5, min_cross_section=20, rebalance_every=5,
+            transaction_cost_bps=0.0,
+        ),
+    )
+    ridge = report.holdings.loc[report.holdings["strategy"] == "ridge_top_n"]
+    held_on_gap = ridge.loc[ridge["date"] == prices.index[71]]
+    held_after_recovery = ridge.loc[ridge["date"] == prices.index[72]]
+    assert "T29" in set(held_on_gap["ticker"])
+    assert "T29" not in set(held_after_recovery["ticker"])
+    assert report.daily_returns.loc[prices.index[72], "ridge_top_n_turnover"] > 0
+    assert (
+        report.data_quality["issue"] == "held_position_missing_execution_price"
+    ).any()
+
+
+def test_two_consecutive_missing_sessions_for_held_ticker_raise() -> None:
+    prices = _prices()
+    prices.loc[prices.index[67:69], "T29"] = np.nan
+    with pytest.raises(ValueError, match="missing next-session returns"):
+        run_alpha_portfolio_backtest(
+            _predictions(prices), prices,
+            config=PortfolioBacktestConfig(
+                top_n=5, min_cross_section=20, transaction_cost_bps=0.0,
+                max_stale_sessions=1,
+            ),
+        )
+
+
+def test_stale_session_policy_rejects_negative_limit() -> None:
+    with pytest.raises(ValueError, match="max_stale_sessions"):
+        PortfolioBacktestConfig(max_stale_sessions=-1)
