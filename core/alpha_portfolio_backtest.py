@@ -293,24 +293,6 @@ def run_alpha_portfolio_backtest(
         day_returns = forward_returns.loc[execution_date]
         if pd.isna(day_returns.get(benchmark_ticker)):
             raise ValueError(f"benchmark has a missing next-session return after {execution_date.date()}")
-        if execution_pos + 1 < len(prices.index):
-            return_date = pd.Timestamp(prices.index[execution_pos + 1])
-            for name, weights in holdings.items():
-                for ticker, weight in weights.items():
-                    if pd.isna(prices.at[return_date, ticker]) and pd.notna(
-                        valuation_prices.at[return_date, ticker]
-                    ):
-                        quality_rows.append({
-                            "date": return_date,
-                            "signal_date": signal_date,
-                            "execution_date": pd.Timestamp(execution_date),
-                            "strategy": name,
-                            "ticker": ticker,
-                            "weight": float(weight),
-                            "issue": "missing_next_session_price",
-                            "stale_sessions": 1,
-                            "treatment": "last_close_valuation_then_catch_up",
-                        })
         rows = prediction_groups.get(signal_date, pd.DataFrame())
         if not rows.empty:
             unavailable = rows.loc[
@@ -387,6 +369,24 @@ def run_alpha_portfolio_backtest(
                 turnover_by_strategy[name] = 0.0
                 cost_by_strategy[name] = 0.0
 
+        if execution_pos + 1 < len(prices.index):
+            return_date = pd.Timestamp(prices.index[execution_pos + 1])
+            for name, weights in holdings.items():
+                for ticker, weight in weights.items():
+                    if pd.isna(prices.at[return_date, ticker]) and pd.notna(
+                        valuation_prices.at[return_date, ticker]
+                    ):
+                        quality_rows.append({
+                            "date": return_date,
+                            "signal_date": signal_date,
+                            "execution_date": pd.Timestamp(execution_date),
+                            "strategy": name,
+                            "ticker": ticker,
+                            "weight": float(weight),
+                            "issue": "missing_next_session_price",
+                            "stale_sessions": 1,
+                            "treatment": "last_close_valuation_then_catch_up",
+                        })
         if not daily_rows:
             turnover_by_strategy["benchmark"] = 1.0
             cost_by_strategy["benchmark"] = cost_rate
