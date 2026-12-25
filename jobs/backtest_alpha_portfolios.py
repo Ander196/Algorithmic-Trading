@@ -100,7 +100,7 @@ def main() -> None:
     )
     parser.add_argument("--min-cross-section", type=int, default=20)
     parser.add_argument("--momentum-lookback", type=int, default=60)
-    parser.add_argument("--max-stale-sessions", type=int, default=0)
+    parser.add_argument("--max-stale-sessions", type=int, choices=(0, 1), default=1)
     args = parser.parse_args()
 
     try:
@@ -147,6 +147,9 @@ def main() -> None:
     report.summary.to_csv(args.output_dir / "alpha_portfolio_summary.csv", index=False)
     report.daily_returns.to_csv(args.output_dir / "alpha_portfolio_daily_returns.csv")
     report.holdings.to_csv(args.output_dir / "alpha_portfolio_holdings.csv", index=False)
+    report.data_quality.to_csv(
+        args.output_dir / "alpha_portfolio_data_quality.csv", index=False
+    )
     sensitivity.to_csv(
         args.output_dir / "alpha_portfolio_cost_sensitivity.csv", index=False
     )
