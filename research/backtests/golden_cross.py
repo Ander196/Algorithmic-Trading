@@ -12,6 +12,7 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+from dotenv import load_dotenv
 
 from jobs.common import get_supabase_client
 
@@ -412,6 +413,7 @@ def main() -> None:
     parser.add_argument("--output-dir", type=Path, default=Path("research/reports/golden_cross"))
     parser.add_argument("--initial-cash", type=float, default=100_000.0)
     args = parser.parse_args()
+    load_dotenv(".env.secrets")
     membership = load_membership(args.membership)
     client = get_supabase_client()
     prices = load_prices_from_supabase(client, membership)
