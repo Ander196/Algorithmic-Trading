@@ -30,7 +30,8 @@ comment on column stocks.is_active    is 'False si el ticker fue delistado o des
 -- ============================================================
 -- TABLA: stock_prices
 -- Serie temporal de precios OHLCV. Append-only.
--- Una fila por ticker × día de mercado.
+-- Una fila por ticker × día de mercado. Los cargadores actuales e históricos
+-- guardan OHLC con yfinance auto_adjust=True; adj_close queda en la misma base.
 -- ============================================================
 create table if not exists stock_prices (
     id              bigint          generated always as identity primary key,
@@ -47,8 +48,12 @@ create table if not exists stock_prices (
     constraint uq_stock_prices_ticker_date unique (ticker, price_date)
 );
 
-comment on table  stock_prices              is 'Precios OHLCV diarios. Una fila por ticker×día.';
-comment on column stock_prices.adj_close    is 'Precio ajustado. Usa este para cálculos de retorno.';
+comment on table stock_prices is 'Daily OHLCV prices stored on a split/dividend adjusted basis; adj_close matches the OHLC basis.';
+comment on column stock_prices.open is 'Open price adjusted for splits and dividends.';
+comment on column stock_prices.high is 'High price adjusted for splits and dividends.';
+comment on column stock_prices.low is 'Low price adjusted for splits and dividends.';
+comment on column stock_prices.close is 'Close price adjusted for splits and dividends.';
+comment on column stock_prices.adj_close is 'Adjusted close on the same basis as OHLC; used for return calculations.';
 comment on column stock_prices.inserted_at  is 'Momento en que el script insertó la fila (auditoría).';
 
 -- Índices de consulta habitual
