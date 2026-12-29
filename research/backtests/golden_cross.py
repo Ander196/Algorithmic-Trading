@@ -13,6 +13,8 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from jobs.common import get_supabase_client
+
 REQUIRED = {"ticker", "price_date", "open", "close", "adj_close", "volume"}
 COST_BPS = {"low": 5.0, "base": 10.0, "stress": 20.0}
 MAX_POSITIONS = 10
@@ -25,22 +27,55 @@ SPLITS = {
 }
 
 
-def load_inputs(prices_path: Path, membership_path: Path) -> tuple[pd.DataFrame, pd.DataFrame]:
-    prices = pd.read_csv(prices_path)
-    missing = REQUIRED - set(prices.columns)
-    if missing:
-        raise ValueError(f"CSV missing required columns: {sorted(missing)}")
+def load_prices_from_supabase(client, membership: pd.DataFrame, page_size: int = 1000) -> pd.DataFrame:
+    """Read all available S&P 500 constituent and SPY rows from stock_prices.
+
+    The query is paginated in stable ticker/date order. Missing sessions are
+    retained as missing: no dates or prices are forward-filled or synthesized.
+    """
+    tickers = sorted(set(membership["ticker"].dropna().astype(str).str.upper()) | {"SPY"})
+    batches = [tickers[i:i + 40] for i in range(0, len(tickers), 40)]
+    rows: list[dict] = []
+    for batch_number, ticker_batch in enumerate(batches, start=1):
+        offset = 0
+        while True:
+            response = (
+                client.table("stock_prices")
+                .select("ticker,price_date,open,high,low,close,adj_close,volume")
+                .in_("ticker", ticker_batch)
+                .order("ticker")
+                .order("price_date")
+                .range(offset, offset + page_size - 1)
+                .execute()
+            )
+            page = response.data or []
+            if not page:
+                break
+            rows.extend(page)
+            offset += len(page)
+            if len(page) < page_size:
+                break
+        print(f"Supabase batch {batch_number}/{len(batches)}: {offset:,} rows")
+
+    if not rows:
+        raise ValueError("Supabase stock_prices returned no rows for S&P 500 members or SPY")
+    prices = pd.DataFrame(rows)
     prices["ticker"] = prices["ticker"].astype(str).str.strip().str.upper()
     prices["price_date"] = pd.to_datetime(prices["price_date"], errors="coerce")
-    for col in ("open", "close", "adj_close", "volume"):
+    for col in ("open", "high", "low", "close", "adj_close", "volume"):
         prices[col] = pd.to_numeric(prices[col], errors="coerce")
     prices = prices.dropna(subset=["ticker", "price_date", "open", "close", "adj_close"])
-    prices = prices[(prices["open"] > 0) & (prices["close"] > 0) & (prices["adj_close"] > 0)]
+    prices = prices[
+        (prices["open"] > 0) & (prices["close"] > 0) & (prices["adj_close"] > 0)
+    ]
+    prices = prices.sort_values(["ticker", "price_date"]).reset_index(drop=True)
     if prices.duplicated(["ticker", "price_date"]).any():
         dupes = int(prices.duplicated(["ticker", "price_date"]).sum())
-        raise ValueError(f"Found {dupes} duplicate ticker/date rows")
-    prices = prices.sort_values(["ticker", "price_date"]).reset_index(drop=True)
+        raise ValueError(f"Supabase returned {dupes} duplicate ticker/date rows")
+    return prices
 
+
+def load_membership(membership_path: Path) -> pd.DataFrame:
     membership = pd.read_csv(membership_path, dtype=str).fillna("")
     required_membership = {"ticker", "start_date", "end_date_exclusive"}
     if not required_membership.issubset(membership.columns):
@@ -52,8 +87,7 @@ def load_inputs(prices_path: Path, membership_path: Path) -> tuple[pd.DataFrame,
     )
     if membership["start_date"].isna().any():
         raise ValueError("Membership CSV contains invalid start_date values")
-    return prices, membership
-
+    return membership
 
 def _membership_mask(frame: pd.DataFrame, periods: pd.DataFrame | None) -> pd.Series:
     eligible = pd.Series(False, index=frame.index)
@@ -89,7 +123,7 @@ def audit_data(prices: pd.DataFrame, membership: pd.DataFrame) -> dict:
         "tickers_with_fewer_than_300_rows": int((counts < 300).sum()),
         "spy_first_date": start.date().isoformat(),
         "spy_last_date": end.date().isoformat(),
-        "price_file_last_date": prices.price_date.max().date().isoformat(),
+        "stock_prices_last_date": prices.price_date.max().date().isoformat(),
         "backtest_end_date": end.date().isoformat(),
         "rows_after_membership_filter": int(len(eligible)),
         "adjustment_factor_min": float(adjustment.min()),
@@ -374,12 +408,13 @@ def run_all(features: pd.DataFrame, initial_cash: float, output_dir: Path) -> di
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--csv", required=True, type=Path, help="Supabase stock_prices CSV export")
     parser.add_argument("--membership", type=Path, default=Path("data/sp500_membership.csv"))
     parser.add_argument("--output-dir", type=Path, default=Path("research/reports/golden_cross"))
     parser.add_argument("--initial-cash", type=float, default=100_000.0)
     args = parser.parse_args()
-    prices, membership = load_inputs(args.csv, args.membership)
+    membership = load_membership(args.membership)
+    client = get_supabase_client()
+    prices = load_prices_from_supabase(client, membership)
     audit = audit_data(prices, membership)
     features = build_features(prices, membership, pd.Timestamp(audit["spy_last_date"]))
     report = run_all(features, args.initial_cash, args.output_dir)
