@@ -163,7 +163,7 @@ def build_features(
         frame["sma_short"] = px.rolling(short_period, min_periods=short_period).mean()
         frame["sma_long"] = px.rolling(long_period, min_periods=long_period).mean()
         above = frame["sma_short"] > frame["sma_long"]
-        previous_above = above.shift(1).fillna(False).astype(bool)
+        previous_above = above.shift(1, fill_value=False).astype(bool)
         valid_previous = frame["sma_long"].shift(1).notna()
         frame["golden_cross"] = above & ~previous_above & valid_previous
         frame["death_cross"] = ~above & previous_above & frame["sma_long"].notna()
