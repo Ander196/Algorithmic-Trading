@@ -237,7 +237,7 @@ def run_strategy(
                         "exit_reason": "death_cross" if bool(signal["death_cross"]) else "membership_end",
                     })
                 continue
-            if not bool(signal["golden_cross"]) or not bool(signal["in_universe"]):
+            if (not bool(signal["golden_cross"]) or not bool(signal["in_universe"])\n                    or not bool(current["in_universe"])):
                 continue
             if strategy in {"B", "C", "D"} and not market_ok.get(signal.name, False):
                 continue
