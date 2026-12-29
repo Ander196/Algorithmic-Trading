@@ -116,6 +116,62 @@ def calculateAllIndicators(df: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
+
+
+def calculateSma(prices: pd.Series, period: int) -> pd.Series:
+    """Calculate a simple moving average over trading sessions."""
+    if period <= 0:
+        raise ValueError("period must be greater than zero")
+    return prices.rolling(window=period, min_periods=period).mean()
+
+
+def calculateGoldenCross(
+    df: pd.DataFrame,
+    short_period: int = 50,
+    long_period: int = 200,
+    lookback_sessions: int = 5,
+) -> pd.DataFrame:
+    """Add SMA cross metrics and recent Golden Cross classifications."""
+    missing = {"close"} - set(df.columns)
+    if missing:
+        raise ValueError(f"Missing required columns: {sorted(missing)}")
+    if short_period <= 0 or long_period <= 0 or short_period >= long_period:
+        raise ValueError("Require 0 < short_period < long_period")
+    if lookback_sessions <= 0:
+        raise ValueError("lookback_sessions must be greater than zero")
+
+    result = df.copy()
+    short_col = f"sma{short_period}"
+    long_col = f"sma{long_period}"
+    result[short_col] = calculateSma(result["close"], short_period)
+    result[long_col] = calculateSma(result["close"], long_period)
+    result["sma_spread_pct"] = (
+        (result[short_col] - result[long_col]) / result[long_col] * 100
+    )
+    above = result[short_col] > result[long_col]
+    previous_valid = result[short_col].shift(1).notna() & result[long_col].shift(1).notna()
+    result["golden_cross"] = above & ~above.shift(1, fill_value=False) & previous_valid
+    result["golden_cross_recent"] = (
+        result["golden_cross"].rolling(lookback_sessions, min_periods=1).max().astype(bool)
+    )
+    result["golden_cross_recent_active"] = result["golden_cross_recent"] & above
+
+    date_values = (
+        result["price_date"] if "price_date" in result.columns
+        else pd.Series(result.index, index=result.index)
+    )
+    last_cross_date = date_values.where(result["golden_cross"]).ffill()
+    result["golden_cross_date"] = last_cross_date.where(result["golden_cross_recent"])
+    last_cross_position = pd.Series(
+        np.where(result["golden_cross"], np.arange(len(result)), np.nan),
+        index=result.index,
+    ).ffill()
+    result["sessions_since_golden_cross"] = (
+        pd.Series(np.arange(len(result)), index=result.index) - last_cross_position
+    ).where(result["golden_cross_recent"])
+    return result
+
+
 # =============================================================================
 # HMM Observable Features - Volatility Classifier Inputs
 # =============================================================================

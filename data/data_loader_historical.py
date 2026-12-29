@@ -128,7 +128,10 @@ def fetchPriceData(
             effectiveStart = startDate or HISTORICAL_START_DATE
             if effectiveStart < HISTORICAL_START_DATE:
                 effectiveStart = HISTORICAL_START_DATE
-            df = stock.history(start=effectiveStart, end=endDate)
+            # Lock OHLC to the split/dividend-adjusted basis explicitly; do not
+            # depend on yfinance's version-dependent auto_adjust default.
+            df = stock.history(start=effectiveStart, end=endDate,
+                               auto_adjust=True, actions=False)
 
             if df.empty:
                 return None
@@ -161,27 +164,10 @@ def fetchPriceData(
             df["price_date"] = pd.to_datetime(df.index).strftime("%Y-%m-%d")
             df = df.reset_index(drop=True)
 
-            try:
-                adjusted_start = max(
-                    startDate or HISTORICAL_START_DATE,
-                    HISTORICAL_START_DATE,
-                )
-                adjusted = stock.history(
-                    start=adjusted_start,
-                    end=endDate,
-                    auto_adjust=False,
-                )
-                if isinstance(adjusted.columns, pd.MultiIndex):
-                    adjusted.columns = adjusted.columns.get_level_values(0)
-                adjusted.index = pd.to_datetime(adjusted.index).strftime("%Y-%m-%d")
-                adj_series = pd.to_numeric(adjusted["Adj Close"], errors="coerce")
-                adj_map = adj_series.to_dict()
-                df["adj_close"] = [
-                    adj_map.get(date, close)
-                    for date, close in zip(df["price_date"], df["close"])
-                ]
-            except Exception:
-                df["adj_close"] = df["close"]
+            # OHLC was fetched with auto_adjust=True above. Store adj_close
+            # on that same adjusted basis; never mix it with raw Close from a
+            # second provider request.
+            df["adj_close"] = pd.to_numeric(df["close"], errors="coerce")
 
             df = validate_ohlcv_frame(df, ticker)
             if df is None or df.empty:

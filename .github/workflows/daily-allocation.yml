@@ -40,6 +40,11 @@ jobs:
       - name: Ingest latest prices
         run: python -m jobs.ingest_prices
 
+      - name: Scan daily Golden Cross signals
+        if: ${{ vars.GOLDEN_CROSS_ENABLED == 'true' }}
+        continue-on-error: true
+        run: python -m jobs.scan_golden_crosses
+
       - name: Calculate Layer 1 + Layer 2
         run: python -m jobs.daily_allocation
 
