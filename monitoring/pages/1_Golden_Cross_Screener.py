@@ -79,12 +79,29 @@ def build_price_chart(history: pd.DataFrame, event_dates: list[str]) -> go.Figur
             x=dates, y=frame["volume"], name="Volumen", opacity=0.55,
         ), row=2, col=1)
 
+    # Use layout shapes rather than add_vline: Plotly's add_vline may
+    # perform arithmetic on pandas Timestamp values when annotating a
+    # datetime axis, which is unsupported by newer pandas versions.
     for event_date in sorted(set(event_dates)):
-        fig.add_vline(
-            x=pd.Timestamp(event_date), line_dash="dash",
-            line_width=1, annotation_text=f"Golden Cross {event_date}",
-            annotation_position="top",
-            row=1, col=1,
+        fig.add_shape(
+            type="line",
+            x0=event_date,
+            x1=event_date,
+            y0=0,
+            y1=1,
+            xref="x",
+            yref="y domain",
+            line={"dash": "dash", "width": 1},
+        )
+        fig.add_annotation(
+            x=event_date,
+            y=1,
+            xref="x",
+            yref="y domain",
+            text=f"Golden Cross {event_date}",
+            showarrow=False,
+            yshift=10,
+            textangle=0,
         )
     fig.update_layout(
         template="plotly_dark", height=650,
