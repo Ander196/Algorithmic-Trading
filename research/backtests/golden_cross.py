@@ -219,7 +219,7 @@ def run_strategy(
             signal = frame.iloc[loc - 1]
             current = frame.iloc[loc]
             if ticker in positions:
-                should_exit = bool(signal["death_cross"]) or not bool(signal["in_universe"])
+                should_exit = bool(signal["death_cross"]) or not bool(current["in_universe"])
                 if should_exit:
                     px = float(current["adj_open"])
                     pos = positions.pop(ticker)
