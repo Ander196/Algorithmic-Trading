@@ -141,19 +141,20 @@ def calculateGoldenCross(
         raise ValueError("lookback_sessions must be greater than zero")
 
     result = df.copy()
-    result["sma50"] = calculateSma(result["close"], short_period)
-    result["sma200"] = calculateSma(result["close"], long_period)
+    short_col = f"sma{short_period}"
+    long_col = f"sma{long_period}"
+    result[short_col] = calculateSma(result["close"], short_period)
+    result[long_col] = calculateSma(result["close"], long_period)
     result["sma_spread_pct"] = (
-        (result["sma50"] - result["sma200"]) / result["sma200"] * 100
+        (result[short_col] - result[long_col]) / result[long_col] * 100
     )
-    above = result["sma50"] > result["sma200"]
-    previous_valid = result["sma50"].shift(1).notna() & result["sma200"].shift(1).notna()
+    above = result[short_col] > result[long_col]
+    previous_valid = result[short_col].shift(1).notna() & result[long_col].shift(1).notna()
     result["golden_cross"] = above & ~above.shift(1, fill_value=False) & previous_valid
     result["golden_cross_recent"] = (
         result["golden_cross"].rolling(lookback_sessions, min_periods=1).max().astype(bool)
     )
-    active = bool(above.iloc[-1]) if len(above) else False
-    result["golden_cross_recent_active"] = result["golden_cross_recent"] & active
+    result["golden_cross_recent_active"] = result["golden_cross_recent"] & above
 
     date_values = (
         result["price_date"] if "price_date" in result.columns
