@@ -107,9 +107,10 @@ def build_recent_cross_records(
 def run_scan(client=None) -> dict[str, int]:
     """Scan the active configured universe and persist current recent events."""
     client = client or get_supabase_client()
-    tickers = getActiveTickers(client)
+    tickers = [ticker for ticker in getActiveTickers(client) if ticker.upper() != "SPY"]
     records: list[dict[str, Any]] = []
     skipped_short_history = 0
+    scan_timestamp = datetime.now(timezone.utc)
 
     # Do not clear the previous successful snapshot if any ticker read fails.
     for ticker in tickers:
@@ -124,14 +125,17 @@ def run_scan(client=None) -> dict[str, int]:
         if len(history) < 201:
             skipped_short_history += 1
             continue
-        records.extend(build_recent_cross_records(ticker, history))
+        records.extend(build_recent_cross_records(ticker, history, scanned_at=scan_timestamp))
 
-    # Only update recent flags after every ticker has been read successfully.
-    client.table(TABLE_NAME).update({"is_recent": False}).eq("is_recent", True).execute()
+    # Upsert the current snapshot first. If this succeeds, then expire only
+    # older snapshots; an upsert failure therefore never blanks the dashboard.
     if records:
         client.table(TABLE_NAME).upsert(
             records, on_conflict="ticker,cross_date"
         ).execute()
+    client.table(TABLE_NAME).update({"is_recent": False}).eq("is_recent", True).lt(
+        "scanned_at", scan_timestamp.isoformat()
+    ).execute()
 
     result = {
         "tickers_scanned": len(tickers),
