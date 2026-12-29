@@ -49,8 +49,8 @@ def test_recent_cross_is_kept_when_trend_has_already_reversed():
 def test_cross_expires_after_five_trading_sessions():
     history = make_history([100.0] * 200 + [150.0] * 6)
     result = calculateGoldenCross(history)
-    assert bool(result.iloc[4]["golden_cross_recent"])
-    assert not bool(result.iloc[5]["golden_cross_recent"])
+    assert bool(result.iloc[204]["golden_cross_recent"])
+    assert not bool(result.iloc[205]["golden_cross_recent"])
 
 
 def test_scanner_record_separates_recent_event_and_active_state():
