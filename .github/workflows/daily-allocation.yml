@@ -42,6 +42,7 @@ jobs:
 
       - name: Scan daily Golden Cross signals
         if: ${{ vars.GOLDEN_CROSS_ENABLED == 'true' }}
+        continue-on-error: true
         run: python -m jobs.scan_golden_crosses
 
       - name: Calculate Layer 1 + Layer 2
